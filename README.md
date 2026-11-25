@@ -92,6 +92,7 @@ most important settings:
 | `pyenv_python_versions`      | `3.12.11`          | Python versions that pyenv builds             |
 | `nvm_version`                | `v0.40.3`          | nvm version (git tag)                         |
 | `nvm_node_version`           | `v24.2.0`          | Default Node.js version                       |
+| `install_docker`             | `true`             | Install Docker Engine from the Docker apt repository |
 
 ### Keyboard shortcuts
 
@@ -246,6 +247,13 @@ The playbook installs these tools in your home directory:
   versions in `pyenv_python_versions`.
 - nvm in `~/.nvm`, with the Node.js version in `nvm_node_version` as the
   default.
+
+The playbook also installs Docker Engine with the Buildx and Compose plugins
+from the official Docker apt repository (`/etc/apt/sources.list.d/docker.sources`).
+It removes the Debian packages that conflict with it, for example `docker.io`.
+Your user is in the `docker` group, so `docker` works without `sudo`. After
+the first install, log out and log in again. To not install Docker, set
+`install_docker: false`.
 
 To update a tool, change its version in `roles/base/defaults/main.yml`. Then
 run the playbook. If you run `uv self update` or `pyenv update`, the playbook

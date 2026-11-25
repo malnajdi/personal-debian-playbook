@@ -1,0 +1,7 @@
+# Managed by Ansible. Edit roles/base/templates/docker.sources.j2 instead.
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: {{ ansible_distribution_release }}
+Components: stable
+Architectures: {{ dpkg_architecture.stdout }}
+Signed-By: /etc/apt/keyrings/docker.asc

@@ -58,6 +58,60 @@
   apt:
     name: "{{ essential_packages + desktop_packages }}"
 
+# Docker Engine from the official Docker apt repository. The Debian packages
+# (docker.io and others) conflict with it, so the playbook removes them first.
+- name: Docker
+  when: install_docker
+  block:
+    - name: Docker - remove the conflicting Debian packages
+      apt:
+        name: "{{ docker_conflicting_packages }}"
+        state: absent
+
+    - name: Docker - get the architecture
+      command: dpkg --print-architecture
+      register: dpkg_architecture
+      changed_when: false
+
+    - name: Docker - create the keyrings directory
+      file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: 0755
+
+    - name: Docker - download the signing key
+      get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: 0644
+
+    - name: Docker - set the apt source
+      template:
+        src: docker.sources.j2
+        dest: /etc/apt/sources.list.d/docker.sources
+        owner: root
+        group: root
+        mode: 0644
+      register: docker_sources
+
+    - name: Docker - install the packages
+      apt:
+        name: "{{ docker_packages }}"
+        update_cache: "{{ docker_sources.changed }}"
+
+    - name: Docker - start Docker at boot
+      service:
+        name: "{{ item }}"
+        state: started
+        enabled: yes
+      loop:
+        - containerd
+        - docker
+
 # Wi-Fi and Bluetooth: install the tools and show them in the bar only when the device has the hardware
 - name: Check for Wi-Fi and Bluetooth devices
   shell: ls -d /sys/class/net/*/wireless /sys/class/bluetooth/hci* 2>/dev/null
@@ -624,6 +678,16 @@
       - bluetooth
     append: yes
   when: has_bluetooth
+
+# Members of the docker group can use Docker without sudo. Log out and log in
+# again after the first install.
+- name: Add default user to docker group
+  user:
+    name: "{{ user }}"
+    groups:
+      - docker
+    append: yes
+  when: install_docker
 
 # .files
 # VSCode reads its settings from settings.json

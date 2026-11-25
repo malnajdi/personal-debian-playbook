@@ -147,6 +147,23 @@ bluetooth_packages:
   - bluez
   - rfkill
 
+# Docker Engine from the official Docker apt repository (download.docker.com)
+install_docker: true
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+# Debian packages that conflict with the Docker packages. The playbook removes them.
+docker_conflicting_packages:
+  - docker.io
+  - docker-compose
+  - docker-doc
+  - podman-docker
+  - containerd
+  - runc
+
 snap_packages:
   - name: code
     classic: yes
