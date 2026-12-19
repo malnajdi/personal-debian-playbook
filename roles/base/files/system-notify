@@ -1,0 +1,30 @@
+#!/bin/sh
+# Show the messages of system services as desktop notifications.
+# earlyoom ("-n") sends a signal on the system D-Bus when it stops a program.
+# This script reads the signals and shows each one with notify-send (dunst).
+# ~/.xsessionrc starts it.
+
+dbus-monitor --system \
+    "type='signal',interface='net.nuetzlich.SystemNotifications',member='Notify'" 2>/dev/null |
+while IFS= read -r line; do
+    case $line in
+        signal*member=Notify*)
+            count=0
+            ;;
+        signal*|method*|error*)
+            count=
+            ;;
+        *'string "'*)
+            # The signal has two strings: the title and the text
+            [ -n "$count" ] || continue
+            text=${line#*\"}
+            text=${text%\"}
+            count=$((count + 1))
+            if [ "$count" -eq 1 ]; then
+                title=$text
+            elif [ "$count" -eq 2 ]; then
+                notify-send -u critical -i dialog-warning "$title" "$text"
+            fi
+            ;;
+    esac
+done

@@ -24,3 +24,9 @@ if command -v picom >/dev/null && ! pgrep -x -u "$(id -u)" picom >/dev/null; the
         picom -b
     fi
 fi
+
+# Show the messages of system services as notifications in dunst. earlyoom
+# tells which program it stopped when the memory was almost full.
+if [ -x /usr/local/bin/system-notify ] && ! pgrep -x -u "$(id -u)" system-notify >/dev/null; then
+    /usr/local/bin/system-notify >/dev/null 2>&1 &
+fi

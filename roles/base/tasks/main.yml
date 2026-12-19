@@ -661,6 +661,53 @@
     sysctl_file: /etc/sysctl.d/99-local.conf
   loop: "{{ sysctl_settings | dict2items }}"
 
+# Memory: swap in compressed memory (zram) and earlyoom
+# The configuration is written before the package is installed, because the
+# package makes the zram device at once. A new size applies at the next boot
+# (the swap in use is not stopped).
+- name: Memory - configure zram
+  template:
+    src: zram-generator.conf.j2
+    dest: /etc/systemd/zram-generator.conf
+    owner: root
+    group: root
+    mode: 0644
+
+- name: Memory - install zram and earlyoom
+  apt:
+    name:
+      - systemd-zram-generator
+      - earlyoom
+
+- name: Memory - start zram
+  systemd:
+    name: dev-zram0.swap
+    state: started
+    daemon_reload: yes
+
+# system-notify shows the messages of earlyoom as desktop notifications.
+# ~/.xsessionrc starts it.
+- name: Memory - install the notification script
+  copy:
+    src: system-notify
+    dest: /usr/local/bin/system-notify
+    mode: 0755
+
+- name: Memory - configure earlyoom
+  template:
+    src: earlyoom.j2
+    dest: /etc/default/earlyoom
+    owner: root
+    group: root
+    mode: 0644
+  notify: restart earlyoom
+
+- name: Memory - enable earlyoom
+  systemd:
+    name: earlyoom
+    enabled: yes
+    state: started
+
 # User Groups
 - name: Add default user to virt-manager group
   user:

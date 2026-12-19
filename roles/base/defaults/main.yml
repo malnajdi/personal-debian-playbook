@@ -420,6 +420,28 @@ vscode_extentions:
   - dbaeumer.vscode-eslint
 
 # Sysctl values for /etc/sysctl.d/99-local.conf
-# Used by reactjs watcher
 sysctl_settings:
+  # Used by reactjs watcher
   fs.inotify.max_user_watches: 524288
+  # For the swap in compressed memory (zram): move idle pages to swap early,
+  # and read one page at a time (zram has no seek time)
+  vm.swappiness: 180
+  vm.page-cluster: 0
+
+# Swap in compressed memory (zram). The size is in MiB, and "ram" is the
+# memory of the device. zram uses memory only for the pages that it holds
+# (about one third of their size with zstd). A swap partition on the disk stays
+# as a second level, because zram has a higher priority.
+zram_size: "min(ram / 2, 16384)"
+zram_algorithm: zstd
+
+# earlyoom stops the largest program before the memory is full and the desktop
+# freezes. It acts when the available memory AND the free swap are below these
+# percentages. It sends SIGTERM first, and SIGKILL at half of the values.
+earlyoom_memory_percent: 5
+earlyoom_swap_percent: 10
+# Regular expressions for the process name (the first 15 characters, use "."
+# for a space). earlyoom stops the "prefer" programs first and the "avoid"
+# programs last.
+earlyoom_prefer: "^(Isolated.Web.Co|Web.Content|chromium|steamwebhelper)$"
+earlyoom_avoid: "^(Xorg|xmonad.*|xmobar|picom|dunst|lightdm|sshd|systemd.*|dbus-daemon|qemu-system-.*|dockerd|containerd)$"

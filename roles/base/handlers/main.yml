@@ -35,6 +35,11 @@
 - name: reload deamon
   command: "systemctl daemon-reload"
 
+- name: restart earlyoom
+  systemd:
+    name: earlyoom
+    state: restarted
+
 - name: reload logind
   systemd:
     name: systemd-logind

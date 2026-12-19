@@ -1,0 +1,4 @@
+# Managed by Ansible
+# -m, -s: act below this percentage of available memory and of free swap
+# -n: send a desktop notification, -r: write the memory status to the log each hour
+EARLYOOM_ARGS="-m {{ earlyoom_memory_percent }} -s {{ earlyoom_swap_percent }} -n -r 3600 --prefer '{{ earlyoom_prefer }}' --avoid '{{ earlyoom_avoid }}'"
