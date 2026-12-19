@@ -25,6 +25,7 @@ import XMonad.Actions.WithAll (sinkAll, killAll)
 import Data.Char (toLower)
 import Data.List (isInfixOf)
 import Data.Maybe (catMaybes, fromMaybe)
+import Data.Monoid (All(..))
 
     -- Hooks
 import XMonad.Hooks.EwmhDesktops (ewmh, ewmhFullscreen)
@@ -328,6 +329,26 @@ isShareBar = className =? "" <&&> (" is sharing " `isInfixOf`) <$> title
 doHideForever :: ManageHook
 doHideForever = ask >>= doF . W.delete
 
+------------------------------------------------------------------------
+-- EVENT HOOK
+------------------------------------------------------------------------
+-- Steam asks the window manager to activate each menu that it opens
+-- (_NET_ACTIVE_WINDOW). xmonad does not manage a menu. xmonad-contrib 0.18.0
+-- (Debian 13) answers such a request with a refresh. The refresh gives the
+-- keyboard focus back to the main Steam window, and then Steam closes the
+-- menu. Thus keep these requests away from the event hooks.
+-- xmonad-contrib 0.18.1 has this correction, so remove this function then.
+ignoreActivateUnmanaged :: XConfig l -> XConfig l
+ignoreActivateUnmanaged conf = conf { handleEventHook = hook }
+  where
+    hook e@ClientMessageEvent { ev_window = w, ev_message_type = mt } = do
+        activate <- getAtom "_NET_ACTIVE_WINDOW"
+        managed  <- isClient w
+        if mt == activate && not managed
+            then return (All True)
+            else handleEventHook conf e
+    hook e = handleEventHook conf e
+
 
 ------------------------------------------------------------------------
 -- LAYOUTS
@@ -495,6 +516,7 @@ main = do
     -- The bars get icons, so send UTF-8 to them for all locales
     setLocaleEncoding utf8
     xmonad
+     . ignoreActivateUnmanaged   -- Must be the first, so it sees the events before the other hooks
      . ewmhFullscreen
      . ewmh
      . docks

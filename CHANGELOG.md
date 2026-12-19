@@ -34,6 +34,7 @@
 * Docker Engine with the Buildx and Compose plugins from the official Docker apt repository. Your user is in the `docker` group.
 
 ### Fixes
+* The menus of Steam stay open. Steam sends an activate request for each menu, and xmonad-contrib 0.18.0 answered with a refresh that took the keyboard focus from the menu. xmonad now ignores these requests for windows that it does not manage.
 * VSCode does not crash at commit: it draws its own dialogs (`window.dialogStyle`), because the GTK dialogs of the snap cannot load the Papirus icons.
 * `code` and other snap commands work in the terminal: bash adds `/snap/bin` to `PATH`.
 * APT sources use the deb822 format (`/etc/apt/sources.list.d/debian.sources`).
