@@ -34,6 +34,8 @@
 * Docker Engine with the Buildx and Compose plugins from the official Docker apt repository. Your user is in the `docker` group.
 
 ### Fixes
+* The other windows of Steam (properties, settings, friends) float in the center of the screen. As tiled windows, they opened behind a main Steam window that floats.
+* A new floating window opens in front of the other floating windows. It opened behind them, because new windows go to the end of the window list.
 * The menus of Steam stay open. Steam sends an activate request for each menu, and xmonad-contrib 0.18.0 answered with a refresh that took the keyboard focus from the menu. xmonad now ignores these requests for windows that it does not manage.
 * VSCode does not crash at commit: it draws its own dialogs (`window.dialogStyle`), because the GTK dialogs of the snap cannot load the Papirus icons.
 * `code` and other snap commands work in the terminal: bash adds `/snap/bin` to `PATH`.

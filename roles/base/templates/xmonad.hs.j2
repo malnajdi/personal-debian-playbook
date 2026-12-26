@@ -24,6 +24,7 @@ import XMonad.Actions.WithAll (sinkAll, killAll)
     -- Data
 import Data.Char (toLower)
 import Data.List (isInfixOf)
+import qualified Data.Map as M
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Monoid (All(..))
 
@@ -316,8 +317,32 @@ myManageHook = composeAll
      , classIs ["copyq"]                                  --> doRectFloat (W.RationalRect (1/3) (1/6) (1/3) (2/3))
      , classIs ["flameshot"]                              --> doFloat   -- Pinned screenshots and settings
      , isDialog                                           --> doCenterFloat
+     , isSteamChild                                       --> doCenterFloat
      , isShareBar                                         --> doHideForever
      ]
+
+-- The main window of Steam has the title "Steam". The other windows of Steam
+-- (properties, settings, friends) open while the main window is open, and they
+-- are not dialogs. As tiled windows they open behind a main window that floats.
+isSteamChild :: Query Bool
+isSteamChild = classIs ["steam"] <&&> liftX (withWindowSet (fmap or . mapM (runQuery isSteamMain) . W.allWindows))
+  where
+    isSteamMain = classIs ["steam"] <&&> title =? "Steam"
+
+-- xmonad draws the floating windows above the other windows, and the first
+-- floating window of the stack is on top. New windows go to the end of the
+-- stack (insertPosition End), thus a new floating window opened behind the
+-- other floating windows. Move a new floating window to the start of the stack.
+floatsInFront :: ManageHook
+floatsInFront = ask >>= \w -> doF $ \ws ->
+    if w `M.member` W.floating ws then toFront w ws else ws
+  where
+    toFront w = W.mapWorkspace $ \wsp -> wsp { W.stack = front w <$> W.stack wsp }
+    front w st
+        | w `elem` W.integrate st =
+            let (before, rest) = break (== W.focus st) (w : filter (/= w) (W.integrate st))
+            in W.Stack (W.focus st) (reverse before) (drop 1 rest)
+        | otherwise = st
 
 -- Chromium shows a bar "<site> is sharing your screen." during a screen share.
 -- The bar has no window class. Its "Hide" link asks the window manager to
@@ -523,9 +548,10 @@ main = do
      . dynamicSBs myStatusBar
      $ def
         -- New windows go to the end of the stack (on the right in "tall").
-        -- insertPosition must be the first hook, so it also places the windows
-        -- that other hooks move to an other workspace.
-        { manageHook         = insertPosition End Newer <+> ( isFullscreen --> doFullFloat ) <+> myManageHook
+        -- insertPosition must be before the other hooks, so it also places the
+        -- windows that they move to an other workspace. The hooks apply from
+        -- right to left, so floatsInFront sees the result of all of them.
+        { manageHook         = floatsInFront <+> insertPosition End Newer <+> ( isFullscreen --> doFullFloat ) <+> myManageHook
         , modMask            = myModMask
         , terminal           = myTerminal
         , startupHook        = myStartupHook
