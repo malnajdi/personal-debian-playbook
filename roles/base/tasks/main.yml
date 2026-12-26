@@ -954,6 +954,69 @@
     path: "{{ default_editor }}"
 
 # Screenshots (flameshot)
+# flameshot makes all the monitors dark while you select an area, and it has
+# no setting for this. The patch in files/flameshot/patches makes only the
+# monitor that has the pointer dark. The playbook builds the Debian package
+# of flameshot again with the patches. It does this when a patch changes, or
+# when the installed package is not from the playbook.
+- name: flameshot - copy the patches
+  copy:
+    src: flameshot/
+    dest: "{{ flameshot_source_path }}/"
+  register: flameshot_source
+
+- name: flameshot - read the installed version
+  command: dpkg-query -W -f '${Version}' flameshot
+  register: flameshot_installed
+  changed_when: false
+  failed_when: false
+
+- name: flameshot - build
+  when: flameshot_source.changed or flameshot_version_suffix not in flameshot_installed.stdout
+  block:
+    # Without the release name, apt uses the newest source. That source can
+    # be from the backports, and its dependencies are not in the release.
+    - name: flameshot - install the build dependencies
+      apt:
+        name: "flameshot/{{ ansible_distribution_release }}"
+        state: build-dep
+
+    # "flameshot gui" starts a new process each time, so the next screenshot
+    # uses the new package.
+    - name: flameshot - build and install the package
+      shell: |
+        set -e
+        rm -rf build
+        mkdir build
+        cd build
+        apt-get source flameshot/{{ ansible_distribution_release }}
+        cd flameshot-*/
+        for p in {{ lookup('fileglob', 'flameshot/patches/*.patch', wantlist=True) | map('basename') | sort | join(' ') }}; do
+            patch -p1 --forward --quiet < "../../patches/$p"
+        done
+        version="$(dpkg-parsechangelog -S Version){{ flameshot_version_suffix }}"
+        sed -i "1s/(.*)/($version)/" debian/changelog
+        dpkg-buildpackage -b -uc -us
+        dpkg -i "../flameshot_${version}_$(dpkg --print-architecture).deb"
+        cd ../..
+        rm -rf build
+      args:
+        chdir: "{{ flameshot_source_path }}"
+
+# The patched package is not in an apt source. Without this file, an upgrade
+# replaces it with the newer flameshot from the backports.
+- name: flameshot - keep the patched package
+  copy:
+    content: |
+      # Managed by Ansible
+      Package: flameshot
+      Pin: version *{{ flameshot_version_suffix }}*
+      Pin-Priority: 500
+    dest: /etc/apt/preferences.d/flameshot
+    owner: root
+    group: root
+    mode: 0644
+
 # flameshot writes its own settings to this file too, so set only these keys.
 - name: Configure flameshot
   ini_file:

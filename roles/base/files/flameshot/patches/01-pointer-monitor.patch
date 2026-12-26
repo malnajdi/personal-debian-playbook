@@ -1,0 +1,147 @@
+Pointer monitor: the dark overlay is only on the monitor that has the pointer.
+
+flameshot shows one overlay on all the monitors and makes all of them dark.
+With this patch, only the monitor that has the pointer is dark. When the
+pointer moves to a different monitor, that monitor becomes dark, and the help
+message moves to it. A monitor that has a part of the selection stays dark.
+The screenshot and the tools do not change.
+
+Upstream: none. flameshot has no setting for this.
+
+--- a/src/widgets/capture/capturewidget.h
++++ b/src/widgets/capture/capturewidget.h
+@@ -131,6 +131,8 @@
+     QRect paddedUpdateRect(const QRect& r) const;
+     void drawErrorMessage(const QString& msg, QPainter* painter);
+     void drawInactiveRegion(QPainter* painter);
++    QRegion dimRegion(const QPoint& pointer) const;
++    void updateDimRegion(const QPoint& pointer);
+     void drawToolsData(bool drawSelection = true);
+     void drawObjectSelection();
+ 
+@@ -152,6 +154,8 @@
+ 
+     // Outside selection opacity
+     int m_opacity;
++    // The region that the opacity applies to
++    QRegion m_dimRegion;
+     int m_toolSizeByKeyboard;
+ 
+     // utility flags
+--- a/src/widgets/capture/capturewidget.cpp
++++ b/src/widgets/capture/capturewidget.cpp
+@@ -183,6 +183,7 @@
+     initButtons();
+     initSelection(); // button handler must be initialized before
+     initShortcuts(); // must be called after initSelection
++    m_dimRegion = dimRegion(QCursor::pos());
+     // init magnify
+     if (m_config.showMagnifier()) {
+         m_magnifier = new MagnifierWidget(
+@@ -694,6 +695,11 @@
+     }
+ 
+     m_context.mousePos = e->pos();
++    updateDimRegion(e->globalPos());
++    // The help message goes with the pointer to its monitor
++    if (QScreen* screen = QGuiApplication::screenAt(e->globalPos())) {
++        OverlayMessage::setTargetArea(screen->geometry());
++    }
+     if (e->buttons() != Qt::LeftButton) {
+         updateTool(activeButtonTool());
+         updateCursor();
+@@ -1071,6 +1077,7 @@
+         m_buttonHandler->hide();
+         updateCursor();
+         OverlayMessage::pop();
++        updateDimRegion(QCursor::pos());
+     });
+     connect(m_selection, &SelectionWidget::geometrySettled, this, [this]() {
+         if (m_selection->isVisibleTo(this)) {
+@@ -1090,6 +1097,7 @@
+         if (!m_selection->isVisible() && !m_helpMessage.isEmpty()) {
+             OverlayMessage::push(m_helpMessage);
+         }
++        updateDimRegion(QCursor::pos());
+     });
+     if (!initialSelection.isNull()) {
+         initialSelection.moveTopLeft(initialSelection.topLeft() -
+@@ -1747,9 +1755,49 @@
+     if (m_selection->isVisible()) {
+         r = m_selection->geometry().normalized();
+     }
+-    QRegion grey(rect());
++    QRegion grey(m_dimRegion);
+     grey = grey.subtracted(r);
+ 
+     painter->setClipRegion(grey);
+     painter->drawRect(-1, -1, rect().width() + 1, rect().height() + 1);
+ }
++
++// The region that can be dark: the monitor that has the pointer, and each
++// monitor that has a part of the selection.
++QRegion CaptureWidget::dimRegion(const QPoint& pointer) const
++{
++#if !(defined(Q_OS_WIN) || defined(Q_OS_MACOS))
++    if (m_context.fullscreen) {
++        QRect selection;
++        if (m_selection->isVisible()) {
++            selection = m_selection->geometry().normalized();
++        }
++        QRegion region;
++        for (QScreen* const screen : QGuiApplication::screens()) {
++            QRect r = screen->geometry();
++            const bool hasPointer = r.contains(pointer);
++            // The same change to widget coordinates as in the constructor
++            r.moveTo(r.x() / screen->devicePixelRatio(),
++                     r.y() / screen->devicePixelRatio());
++            if (hasPointer || r.intersects(selection)) {
++                region += r;
++            }
++        }
++        if (!region.isEmpty()) {
++            return region;
++        }
++    }
++#else
++    Q_UNUSED(pointer)
++#endif
++    return QRegion(rect());
++}
++
++void CaptureWidget::updateDimRegion(const QPoint& pointer)
++{
++    const QRegion region = dimRegion(pointer);
++    if (region != m_dimRegion) {
++        m_dimRegion = region;
++        update();
++    }
++}
+--- a/src/widgets/capture/overlaymessage.h
++++ b/src/widgets/capture/overlaymessage.h
+@@ -26,6 +26,7 @@
+     static void push(const QString& msg);
+     static void pop();
+     static void setVisibility(bool visible);
++    static void setTargetArea(const QRect& targetArea);
+     static OverlayMessage* instance();
+ 
+     static void pushKeyMap(const QList<QPair<QString, QString>>& map);
+--- a/src/widgets/capture/overlaymessage.cpp
++++ b/src/widgets/capture/overlaymessage.cpp
+@@ -67,6 +67,15 @@
+     m_instance->setVisible(visible);
+ }
+ 
++// Moves the message to the center of a different area.
++void OverlayMessage::setTargetArea(const QRect& targetArea)
++{
++    if (m_instance->m_targetArea != targetArea) {
++        m_instance->m_targetArea = targetArea;
++        m_instance->updateGeometry();
++    }
++}
++
+ OverlayMessage* OverlayMessage::instance()
+ {
+     return m_instance;

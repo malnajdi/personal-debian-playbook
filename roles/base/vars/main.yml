@@ -8,6 +8,11 @@ user_wallpaper: "{{ user_wallpaper_path }}/{{ default_user_wallpaper_name }}.png
 st_version: 0.9.3
 st_source_path: /usr/local/src/st
 
+# flameshot patches in files/flameshot, and where the playbook builds the package
+flameshot_source_path: /usr/local/src/flameshot
+# The patched package has this text at the end of its version
+flameshot_version_suffix: "+playbook1"
+
 directories:
   - "{{ user_config_path }}"
   - "{{ user_config_path }}/picom"
