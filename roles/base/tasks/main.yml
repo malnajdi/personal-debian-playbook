@@ -112,6 +112,97 @@
         - containerd
         - docker
 
+# NVIDIA driver from the NVIDIA apt repository. Debian 13 has version 550 only.
+# The packages of the repository replace the Debian packages of the driver.
+- name: NVIDIA - check for an NVIDIA GPU
+  shell: grep -l -i "^pci:v000010DE.*bc03" /sys/bus/pci/devices/*/modalias
+  register: nvidia_gpu
+  changed_when: false
+  failed_when: false
+
+- name: NVIDIA
+  when: install_nvidia_driver and nvidia_gpu.rc == 0
+  block:
+    - name: NVIDIA - create the keyrings directory
+      file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: 0755
+
+    - name: NVIDIA - download the signing key
+      get_url:
+        url: "{{ nvidia_repository }}/{{ nvidia_repository_key }}"
+        dest: /etc/apt/keyrings/nvidia-driver.asc
+        owner: root
+        group: root
+        mode: 0644
+
+    # The repository also has its own dkms package. The driver does not need it.
+    - name: NVIDIA - keep the dkms package of Debian
+      copy:
+        content: |
+          # Managed by Ansible
+          Package: dkms dh-dkms
+          Pin: origin {{ nvidia_repository | urlsplit('hostname') }}
+          Pin-Priority: -1
+        dest: /etc/apt/preferences.d/nvidia-repository
+        owner: root
+        group: root
+        mode: 0644
+
+    - name: NVIDIA - set the apt source
+      template:
+        src: nvidia-driver.sources.j2
+        dest: /etc/apt/sources.list.d/nvidia-driver.sources
+        owner: root
+        group: root
+        mode: 0644
+      register: nvidia_sources
+
+    # This package sets the apt priority of the branch. A different pinning
+    # package replaces it when nvidia_driver_branch changes.
+    - name: NVIDIA - keep the driver in one branch
+      apt:
+        name: "nvidia-driver-pinning-{{ nvidia_driver_branch }}"
+        update_cache: "{{ nvidia_sources.changed }}"
+
+    # Do this before the install. In one step with the install, dpkg loses
+    # /etc/modprobe.d/nvidia.conf of the new driver.
+    - name: NVIDIA - remove the Debian packages of the driver
+      apt:
+        name: "{{ nvidia_debian_packages }}"
+        state: absent
+        purge: yes
+
+    # apt does not update an installed driver here. Use "apt full-upgrade" for
+    # that, then restart the computer.
+    - name: NVIDIA - install the driver
+      apt:
+        name: "{{ nvidia_packages + (['nvidia-driver-libs:i386'] if enable_i386_arch else []) }}"
+      register: nvidia_install
+      notify: restart for the nvidia driver
+
+    # This file disables the nouveau driver and sets the sleep options.
+    - name: NVIDIA - restore the module configuration if it is missing
+      command: apt-get install -y --reinstall -o Dpkg::Options::=--force-confmiss nvidia-kernel-support
+      args:
+        creates: /etc/modprobe.d/nvidia.conf
+      register: nvidia_configuration
+
+    # Each kernel reads the nouveau blacklist from its initramfs.
+    - name: NVIDIA - update the initramfs of all kernels
+      command: update-initramfs -u -k all
+      when: nvidia_install.changed or nvidia_configuration.changed
+
+    # The Debian driver enabled sleep services. When apt stops during the
+    # change of the driver, the links to these services can stay.
+    - name: NVIDIA - remove the broken links to the sleep services
+      command: find /etc/systemd/system -path '*.wants/nvidia-*.service' -xtype l -print -delete
+      register: nvidia_sleep_links
+      changed_when: nvidia_sleep_links.stdout != ""
+
 # Wi-Fi and Bluetooth: install the tools and show them in the bar only when the device has the hardware
 - name: Check for Wi-Fi and Bluetooth devices
   shell: ls -d /sys/class/net/*/wireless /sys/class/bluetooth/hci* 2>/dev/null
@@ -536,8 +627,9 @@
     mode: 0644
   notify: reload logind
 
-# Debian names the NVIDIA module nvidia-current
-- name: Power - check for the NVIDIA driver
+# Debian names the NVIDIA module nvidia-current. The driver from the NVIDIA
+# repository has the name nvidia and sets this option in /etc/modprobe.d/nvidia.conf.
+- name: Power - check for the NVIDIA driver of Debian
   command: modinfo -F filename nvidia-current
   register: nvidia_module
   changed_when: false
@@ -555,6 +647,12 @@
     mode: 0644
   when: nvidia_module.rc == 0
   notify: restart for the nvidia option
+
+- name: Power - remove the sleep option of the Debian driver
+  file:
+    path: /etc/modprobe.d/nvidia-power.conf
+    state: absent
+  when: nvidia_module.rc != 0
 
 # Language
 - name: Create change language script

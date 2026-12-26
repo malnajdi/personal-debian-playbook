@@ -164,6 +164,31 @@ docker_conflicting_packages:
   - containerd
   - runc
 
+# NVIDIA driver from the NVIDIA apt repository (developer.download.nvidia.com).
+# Debian 13 has version 550 only. The playbook installs the driver only when
+# the computer has an NVIDIA GPU.
+install_nvidia_driver: true
+# apt keeps the driver in this branch and installs only the updates of this branch.
+# The repository has the branches 590, 595, 610, 615 and 620.
+nvidia_driver_branch: "620"
+nvidia_repository: https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64
+nvidia_repository_key: 8793F200.pub
+# linux-headers-amd64 gives DKMS the headers of each new kernel. Without the
+# headers, DKMS cannot build the driver for a new kernel.
+nvidia_packages:
+  - linux-headers-amd64
+  - nvidia-open
+# Debian packages that only the Debian driver uses. The playbook removes them,
+# and apt then replaces the other packages of the Debian driver.
+nvidia_debian_packages:
+  - glx-alternative-nvidia
+  - glx-alternative-mesa
+  - glx-diversions
+  - update-glx
+  - nvidia-installer-cleanup
+  - nvidia-kernel-common
+  - nvidia-support
+
 snap_packages:
   - name: code
     classic: yes

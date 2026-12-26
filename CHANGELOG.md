@@ -32,6 +32,7 @@
 * autorandr keeps the monitor layout with the refresh rates, and applies it at login, when a monitor connects or disconnects, and after sleep. picom syncs to the primary monitor, so it draws at its refresh rate.
 * Remmina for remote desktops (VNC), in the application grid.
 * Docker Engine with the Buildx and Compose plugins from the official Docker apt repository. Your user is in the `docker` group.
+* NVIDIA driver 620 from the NVIDIA apt repository, when the computer has an NVIDIA GPU. Debian 13 has version 550 only. The playbook replaces the Debian driver, keeps the driver in one branch (`nvidia_driver_branch`), and installs the kernel headers, so DKMS builds the driver for each new kernel. Restart the computer after the driver changes.
 
 ### Fixes
 * A fullscreen window has no border and has the full size of its monitor. With the border, the window was 4 pixels smaller than the monitor. A Proton game then removed its fullscreen state, xmonad tiled the window, the game set the state again, and this loop made the game freeze.

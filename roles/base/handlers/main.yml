@@ -45,6 +45,10 @@
     name: systemd-logind
     state: reloaded
 
+- name: restart for the nvidia driver
+  debug:
+    msg: "Restart the computer now. Programs that use the GPU can fail until the new NVIDIA driver starts."
+
 - name: restart for the nvidia option
   debug:
     msg: "Restart the computer. The NVIDIA driver reads the new sleep option only when it starts."
