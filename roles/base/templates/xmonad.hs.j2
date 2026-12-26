@@ -29,10 +29,10 @@ import Data.Maybe (catMaybes, fromMaybe)
 import Data.Monoid (All(..))
 
     -- Hooks
-import XMonad.Hooks.EwmhDesktops (ewmh, ewmhFullscreen)
+import XMonad.Hooks.EwmhDesktops (ewmh, ewmhFullscreen, setEwmhFullscreenHooks)
 import XMonad.Hooks.InsertPosition (insertPosition, Focus(Newer), Position(End))
 import XMonad.Hooks.ManageDocks (avoidStruts, docks, ToggleStruts(..))
-import XMonad.Hooks.ManageHelpers (doCenterFloat, doFullFloat, doRectFloat, isDialog, isFullscreen)
+import XMonad.Hooks.ManageHelpers (doCenterFloat, doFullFloat, doRectFloat, doSink, isDialog, isFullscreen)
 import XMonad.Hooks.StatusBar
 import XMonad.Hooks.StatusBar.PP
 
@@ -344,6 +344,27 @@ floatsInFront = ask >>= \w -> doF $ \ws ->
             in W.Stack (W.focus st) (reverse before) (drop 1 rest)
         | otherwise = st
 
+-- A window goes to fullscreen: it floats and fills its screen, with no border
+-- (see lessBorders in the layout hook). xmonad changes the border and the size
+-- in two steps. A Proton game that reads its size between the steps removes its
+-- fullscreen state again. Thus give the window its last size and no border in
+-- one X request first. The window of a hidden workspace gets its size later.
+doFullscreen :: ManageHook
+doFullscreen = do
+    w <- ask
+    liftX $ withDisplay $ \dpy -> withWindowSet $ \ws -> do
+        let shows scr = w `elem` W.integrate' (W.stack (W.workspace scr))
+            -- A new window is not in a workspace yet. It opens on the current screen.
+            screens   = if W.member w ws then filter shows (W.screens ws) else [W.current ws]
+        forM_ (take 1 screens) $ \scr -> do
+            let Rectangle x y wd ht = screenRect (W.screenDetail scr)
+            io $ configureWindow dpy w positionSizeBorder $
+                WindowChanges (fromIntegral x) (fromIntegral y) (fromIntegral wd) (fromIntegral ht) 0 none 0
+    doFullFloat
+  where
+    -- CWX, CWY, CWWidth, CWHeight and CWBorderWidth of X.h
+    positionSizeBorder = 1 .|. 2 .|. 4 .|. 8 .|. 16
+
 -- Chromium shows a bar "<site> is sharing your screen." during a screen share.
 -- The bar has no window class. Its "Hide" link asks the window manager to
 -- minimize the bar, and xmonad ignores that request. Thus hide the bar always.
@@ -477,7 +498,13 @@ mySWNConfig = def { swn_font    = "xft:{{ ui_font }}:bold:size=48"
                   }
 
 -- The layout hook
-myLayoutHook = {% if xmonad_show_workspace_name %}showWName' mySWNConfig $ {% endif %}avoidStruts $ mouseResize $ windowArrange $ T.toggleLayouts floats $
+-- A fullscreen window gets no border (lessBorders OnlyScreenFloat). With a border,
+-- the window is smaller than the screen. A Proton game then removes its fullscreen
+-- state, xmonad tiles the window, the game sets the state again, and this loop
+-- makes the game freeze or stop. lessBorders must be the first, so it applies after
+-- noBorders, which gives the border back to a window that leaves the tiles.
+-- See also doFullscreen.
+myLayoutHook = {% if xmonad_show_workspace_name %}showWName' mySWNConfig $ {% endif %}lessBorders OnlyScreenFloat $ avoidStruts $ mouseResize $ windowArrange $ T.toggleLayouts floats $
                mkToggle (NBFULL ?? NOBORDERS ?? EOT) $ myDefaultLayout
              where
                -- I've commented out the layouts I don't use.
@@ -542,6 +569,7 @@ main = do
     setLocaleEncoding utf8
     xmonad
      . ignoreActivateUnmanaged   -- Must be the first, so it sees the events before the other hooks
+     . setEwmhFullscreenHooks doFullscreen doSink
      . ewmhFullscreen
      . ewmh
      . docks
@@ -551,7 +579,7 @@ main = do
         -- insertPosition must be before the other hooks, so it also places the
         -- windows that they move to an other workspace. The hooks apply from
         -- right to left, so floatsInFront sees the result of all of them.
-        { manageHook         = floatsInFront <+> insertPosition End Newer <+> ( isFullscreen --> doFullFloat ) <+> myManageHook
+        { manageHook         = floatsInFront <+> insertPosition End Newer <+> ( isFullscreen --> doFullscreen ) <+> myManageHook
         , modMask            = myModMask
         , terminal           = myTerminal
         , startupHook        = myStartupHook

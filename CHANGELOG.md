@@ -34,6 +34,7 @@
 * Docker Engine with the Buildx and Compose plugins from the official Docker apt repository. Your user is in the `docker` group.
 
 ### Fixes
+* A fullscreen window has no border and has the full size of its monitor. With the border, the window was 4 pixels smaller than the monitor. A Proton game then removed its fullscreen state, xmonad tiled the window, the game set the state again, and this loop made the game freeze.
 * The other windows of Steam (properties, settings, friends) float in the center of the screen. As tiled windows, they opened behind a main Steam window that floats.
 * A new floating window opens in front of the other floating windows. It opened behind them, because new windows go to the end of the window list.
 * The menus of Steam stay open. Steam sends an activate request for each menu, and xmonad-contrib 0.18.0 answered with a refresh that took the keyboard focus from the menu. xmonad now ignores these requests for windows that it does not manage.
