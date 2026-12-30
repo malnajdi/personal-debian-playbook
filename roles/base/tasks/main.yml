@@ -121,7 +121,7 @@
   failed_when: false
 
 - name: NVIDIA
-  when: install_nvidia_driver and nvidia_gpu.rc == 0
+  when: (install_nvidia_driver | bool) and nvidia_gpu.rc == 0
   block:
     - name: NVIDIA - create the keyrings directory
       file:
