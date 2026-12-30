@@ -79,3 +79,20 @@
   environment:
     DISPLAY: ":0"
   failed_when: false
+
+# The script that runs has the old code. Stop it and start it. "watch" only
+# saves the windows, so no saved window opens here.
+- name: restart the session script
+  shell: |
+    pkill -u "$(id -u)" -f '^/bin/bash {{ user_config_path }}/session.sh (start|watch)$'
+    xprop -root _NET_SUPPORTING_WM_CHECK >/dev/null 2>&1 || exit 0
+    setsid -f {{ user_config_path }}/session.sh watch >/dev/null 2>&1 </dev/null
+  become: true
+  become_user: "{{ user }}"
+  environment:
+    DISPLAY: ":0"
+  failed_when: false
+
+- name: stop the session script
+  command: pkill -u {{ user }} -f '^/bin/bash {{ user_config_path }}/session.sh (start|watch)$'
+  failed_when: false

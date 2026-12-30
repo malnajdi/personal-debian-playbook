@@ -385,6 +385,51 @@ power_sleep_minutes: 0
 # A long press always turns the computer off.
 power_key: menu
 
+# Session
+# After a restart or a crash, the windows of the last session open again on
+# their workspaces (~/.config/session.sh). The text in a terminal and data
+# that you did not save do not come back.
+session_restore: true
+# Seconds between two saves of the open windows
+session_save_interval: 30
+# Seconds to wait for the window of one program, before the next program starts.
+# The windows open one after the other, so they keep their order.
+session_window_timeout: 10
+# The terminal, and the classes of its windows
+session_terminal: st
+session_terminal_classes:
+  - st-256color
+  - st
+# A terminal opens again in its directory. When one of these programs ran in
+# the terminal, the program starts again with the same arguments. Other
+# commands do not start again: the terminal shows the command, and Up gets it.
+# Claude Code (claude) continues its conversation.
+session_restart_programs:
+  - claude
+  - nvim
+  - vim
+  - htop
+  - btop
+# Applications that open their own windows and tabs again. The key is the
+# window class in lower case, the value is the command. Other applications
+# start again with the arguments that they had, but only when they have a
+# menu entry (a .desktop file). Scripts and games do not start again.
+session_applications:
+  firefox: firefox
+  firefox-esr: firefox-esr
+  chromium: chromium
+  code: code
+  steam: steam
+  vlc: vlc
+  obs: obs
+# Window classes (regular expressions, lower case) that do not open again
+session_ignore_classes:
+  - "steam_app_.*"
+  - flameshot
+  - copyq
+  - "pinentry.*"
+  - "xdg-desktop-portal.*"
+
 # Default programs (~/.config/mimeapps.list)
 # Images open in nsxiv together with the other images of their folder.
 image_mime_types:

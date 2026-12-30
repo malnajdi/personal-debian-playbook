@@ -129,3 +129,29 @@ __fzf_history_all__() {
 bind -m emacs-standard -x '"\C-r": __fzf_history_all__'
 bind -m vi-command -x '"\C-r": __fzf_history_all__'
 bind -m vi-insert -x '"\C-r": __fzf_history_all__'
+
+# Session: session.sh opens the terminals of the last session again, and leaves
+# a note for a terminal that ran a program. "run" is for the programs that
+# start again (session_restart_programs). The other commands do not start
+# again, but Up gets the command.
+__session_note="${XDG_RUNTIME_DIR:-/run/user/$UID}/session/$PPID.command"
+if [[ -f $__session_note ]]; then
+    { read -r __session_run; IFS= read -r __session_command; } < "$__session_note"
+    rm -f "$__session_note"
+    # This runs one time, before the first prompt. At that time bash has the
+    # history, and the program is a usual job: Ctrl+Z works, and session.sh
+    # finds the program for the next save.
+    __session_start() {
+        PROMPT_COMMAND=${PROMPT_COMMAND#__session_start;}
+        history -s "$__session_command"
+        if [[ $__session_run == run ]]; then
+            eval "command $__session_command"
+        else
+            printf '\e[2mThis command ran before the restart. Press Up to get it:\e[0m\n%s\n' "$__session_command"
+        fi
+        unset -f __session_start
+        unset __session_run __session_command
+    }
+    [[ -n $__session_command ]] && PROMPT_COMMAND="__session_start;$PROMPT_COMMAND"
+fi
+unset __session_note

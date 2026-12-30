@@ -413,6 +413,34 @@
     mode: 0644
   notify: restart dunst
 
+# Session
+# session.sh saves the open windows at intervals, and opens them again at the
+# next login. xmonad starts the script (myStartupHook) and puts each window on
+# its workspace (restoredWorkspace). bash starts the program of a terminal
+# again (the end of ~/.config/bash/bashrc). These tasks are before the tasks
+# of xmonad, because xmonad starts the script when it starts again.
+- name: Session - copy the session script
+  template:
+    src: session.sh.j2
+    dest: "{{ user_config_path }}/session.sh"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: 0755
+  when: session_restore | bool
+  notify: restart the session script
+
+# Without the saved windows, an old session does not open when you set
+# session_restore to true again.
+- name: Session - remove the session script and the saved windows
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ user_config_path }}/session.sh"
+    - "{{ user_home_path }}/.local/state/session"
+  when: not (session_restore | bool)
+  notify: stop the session script
+
 # Xmonad
 - name: Configure xmonad
   template:

@@ -1,0 +1,372 @@
+#!/bin/bash
+# Managed by Ansible
+# Session: after a restart or a crash, open the windows of the last session
+# again on their workspaces.
+#   session.sh start      open the saved windows, then save the open windows
+#                         at intervals (xmonad runs it at login)
+#   session.sh watch      only save the open windows at intervals
+#   session.sh save       save the open windows now
+#   session.sh restore    open the saved windows now
+#   session.sh show       show the saved windows
+# A terminal opens again in its directory. When a program of the list
+# "restart" ran in the terminal, the program starts again. Other commands do
+# not start again: the terminal shows the command, and the Up key gets it.
+# An application starts again only when it has a menu entry (a .desktop
+# file), so scripts and games do not start again.
+# The text in a terminal and data that you did not save do not come back.
+# To log in one time with no windows, delete this file before the login:
+# ~/.local/state/session/windows
+
+saved="${XDG_STATE_HOME:-$HOME/.local/state}/session/windows"
+# The notes for the programs that start again: <PID>.workspace for xmonad
+# (restoredWorkspace in xmonad.hs) and <PID>.command for bash (the end of
+# ~/.config/bash/bashrc). The directory is gone after a restart.
+notes="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/session"
+
+# Seconds between two saves
+interval={{ session_save_interval }}
+# Seconds to wait for the window of one program
+timeout={{ session_window_timeout }}
+terminal={{ session_terminal | quote }}
+terminal_classes=({{ session_terminal_classes | map('quote') | join(' ') }})
+# Programs that start again in their terminal
+restart=({{ session_restart_programs | map('quote') | join(' ') }})
+# Applications that open their own windows again: window class and command
+declare -A applications=(
+{% for class, command in session_applications | dictsort %}
+    [{{ class | lower | quote }}]={{ command | quote }}
+{% endfor %}
+)
+# Window classes that do not open again
+ignore='^({{ session_ignore_classes | join('|') }})$'
+{# The rest of the script has no values of the playbook #}
+{% raw %}
+
+declare -A menu=()
+menu_read=
+
+# Print the windows that xmonad manages. xmonad lists them workspace by
+# workspace, in the order that they have in each workspace.
+windows() {
+    local list
+    list=$(xprop -root -notype _NET_CLIENT_LIST 2> /dev/null) || return 1
+    [[ $list == *'#'* ]] || return 0
+    list=${list#*#}
+    echo ${list//,/ }
+}
+
+# Fill the array "names" with the names of the workspaces
+workspaces() {
+    local text
+    text=$(xprop -root -notype _NET_DESKTOP_NAMES 2> /dev/null) || return 1
+    names=()
+    while [[ $text =~ \"([^\"]*)\"(.*) ]]; do
+        names+=("${BASH_REMATCH[1]}")
+        text=${BASH_REMATCH[2]}
+    done
+    (( ${#names[@]} > 0 ))
+}
+
+# Read the workspace number, the PID and the class of window $1. Dialogs
+# (windows that belong to a different window) give an error.
+window() {
+    local properties
+    properties=$(xprop -id "$1" -notype _NET_WM_DESKTOP _NET_WM_PID WM_CLASS WM_TRANSIENT_FOR 2> /dev/null) || return 1
+    [[ $properties != *'WM_TRANSIENT_FOR: window id'* ]] || return 1
+    [[ $properties =~ _NET_WM_DESKTOP\ =\ ([0-9]+) ]] || return 1
+    window_desktop=${BASH_REMATCH[1]}
+    [[ $properties =~ _NET_WM_PID\ =\ ([0-9]+) ]] || return 1
+    window_pid=${BASH_REMATCH[1]}
+    [[ $properties =~ WM_CLASS\ =\ \"[^\"]*\",\ \"([^\"]*)\" ]] || return 1
+    window_class=${BASH_REMATCH[1]}
+}
+
+# Fill the array "argv" with the arguments of process $1
+arguments() {
+    argv=()
+    [ -r "/proc/$1/cmdline" ] || return 1
+    mapfile -d '' argv < "/proc/$1/cmdline"
+    (( ${#argv[@]} > 0 ))
+}
+
+# Print the words in a form that bash reads back as the same words
+quote() {
+    local text
+    printf -v text '%q ' "$@"
+    printf '%s' "${text% }"
+}
+
+# Claude Code: change "argv" to the command that continues the conversation
+# of process $1. The command gets only the options of this function. A text
+# for the conversation must not go with it, because Claude Code then starts
+# to work on that text again.
+claude_arguments() {
+    local file="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$1.json" id option options=()
+    for option in "${argv[@]:1}"; do
+        [ "$option" = --dangerously-skip-permissions ] && options=("$option")
+    done
+    argv=("${argv[0]}" "${options[@]}" --resume)
+    # Without the ID of the conversation, "claude --resume" shows a list
+    grep -q '"kind": *"interactive"' "$file" 2> /dev/null || return 1
+    id=$(grep -o '"sessionId": *"[^"]*"' "$file" | head -n 1 | cut -d '"' -f 4)
+    [[ $id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
+    argv+=("$id")
+}
+
+# Set "directory", "run" and "commandline" for the terminal with the PID $1.
+# "run" is "run" for a program that starts again, "show" for a different
+# command, and "-" for a shell that waits for a command.
+terminal_window() {
+    local child stat group foreground leader name program argv=()
+    run=-
+    commandline=-
+    # st starts its shell when its window shows for the first time. Thus a
+    # terminal that opened on a hidden workspace has no shell. Its directory
+    # is the directory in which it started.
+    child=$(pgrep -o -P "$1")
+    directory=$(readlink "/proc/${child:-$1}/cwd") || return 1
+    # A terminal that this script opened, and that did not read its note
+    if [ -r "$notes/$1.command" ]; then
+        { read -r run; IFS= read -r commandline; } < "$notes/$1.command"
+        if [ -z "$commandline" ]; then
+            run=-
+            commandline=-
+        fi
+        return 0
+    fi
+    [ -n "$child" ] || return 0
+    # The fields after the name of the process: state, parent, process group,
+    # session, terminal, and the process group that has the terminal now
+    stat=$(cat "/proc/$child/stat" 2> /dev/null) || return 0
+    read -r _ _ group _ _ foreground _ <<< "${stat##*) }"
+    if [ "$foreground" = "$group" ]; then
+        leader=$child
+    elif [ -d "/proc/$foreground" ]; then
+        leader=$foreground
+    else
+        leader=$(pgrep -o -g "$foreground") || return 0
+    fi
+    arguments "$leader" || return 0
+    name=${argv[0]##*/}
+    name=${name#-}
+    if [ "$leader" = "$child" ] && [[ $name =~ ^(bash|sh|dash|zsh|fish|ksh)$ ]]; then
+        return 0
+    fi
+    run=show
+    for program in "${restart[@]}"; do
+        [ "$name" = "$program" ] && run=run
+    done
+    if [ "$name" = claude ]; then
+        claude_arguments "$leader" || run=show
+    fi
+    commandline=$(quote "${argv[@]}")
+}
+
+# Fill "menu" with the programs that have a menu entry. The entries of
+# terminal programs (Terminal=true) do not count.
+menu_programs() {
+    local directories=() line
+    IFS=: read -r -a directories <<< "${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/var/lib/snapd/desktop"
+    menu=()
+    menu_read=yes
+    while IFS= read -r line; do
+        # "env NAME=value program arguments"
+        while [[ $line =~ ^(env|[A-Za-z_][A-Za-z0-9_]*=[^\ ]*)\ +(.*) ]]; do
+            line=${BASH_REMATCH[2]}
+        done
+        line=${line#\"}
+        line=${line%%[\" ]*}
+        [ -n "${line##*/}" ] && menu["${line##*/}"]=1
+    done < <(find "${directories[@]/%//applications}" -name '*.desktop' -exec awk '
+        FNR == 1 { if (program != "" && !terminal) print program; program = ""; terminal = 0 }
+        /^Exec=/ && program == "" { program = substr($0, 6) }
+        /^Terminal=true/ { terminal = 1 }
+        END { if (program != "" && !terminal) print program }' {} + 2> /dev/null)
+}
+
+in_menu() {
+    local name=${1##*/}
+    [ -n "$name" ] || return 1
+    [ -n "$menu_read" ] || menu_programs
+    [ -n "${menu["$name"]:-}" ]
+}
+
+# Set "directory", "commandline" and "key" for the application window with the
+# PID $1 and the class $2. Two windows with the same key are one program.
+application_window() {
+    local class=${2,,} argv=()
+    if [ -n "${applications["$class"]:-}" ]; then
+        commandline=${applications["$class"]}
+        key="class $class"
+    else
+        arguments "$1" || return 1
+        # The path of a snap has the number of its revision
+        if [[ ${argv[0]} =~ ^/snap/([^/]+)/ ]]; then
+            argv=("/snap/bin/${BASH_REMATCH[1]}")
+        fi
+        # The second word is for the programs that an interpreter runs
+        in_menu "${argv[0]}" || in_menu "${argv[1]:-}" || return 1
+        commandline=$(quote "${argv[@]}")
+        (( ${#commandline} <= 4096 )) || return 1
+        key="process $1"
+    fi
+    directory=$(readlink "/proc/$1/cwd" 2> /dev/null) || directory=$HOME
+}
+
+# Print one line for each window: workspace, kind, class, run, directory and
+# command, with a tab between them
+snapshot() {
+    local ids id names=() kind class directory run commandline key
+    local window_desktop window_pid window_class
+    local -A seen=()
+    ids=$(windows) || return 1
+    workspaces || return 1
+    menu_read=
+    for id in $ids; do
+        window "$id" || continue
+        (( window_desktop < ${#names[@]} )) || continue
+        class=${window_class,,}
+        [[ $class =~ $ignore ]] && continue
+        if [[ " ${terminal_classes[*]} " == *" $class "* ]]; then
+            terminal_window "$window_pid" || continue
+            kind=terminal
+        else
+            application_window "$window_pid" "$class" || continue
+            [ -z "${seen["$key"]:-}" ] || continue
+            seen["$key"]=1
+            kind=application
+            run=-
+        fi
+        printf '%s\t%s\t%s\t%s\t%q\t%s\n' \
+            "${names[$window_desktop]}" "$kind" "$class" "$run" "$directory" "$commandline"
+    done
+    # When the windows changed during this work, or the X session ended, the
+    # list is not complete
+    [ "$(windows)" = "$ids" ]
+}
+
+save() {
+    local new
+    new=$(snapshot) || return 1
+    # At shutdown the programs stop one after the other. Keep the full list.
+    [ "$(systemctl is-system-running 2> /dev/null)" != stopping ] || return 0
+    if [ -f "$saved" ] && [ "$new" = "$(< "$saved")" ]; then
+        return 0
+    fi
+    # First write the data to the disk, then replace the file. After a crash,
+    # the file is the old list or the new list, not a part of a list. Only
+    # you can read the file, because it has your commands.
+    mkdir -p "${saved%/*}" &&
+        (umask 077 && printf '%s' "${new:+$new$'\n'}" > "$saved.new") &&
+        sync "$saved.new" &&
+        mv "$saved.new" "$saved"
+}
+
+# Start the command "$@" for the saved window, and wait for its window. The
+# windows open one after the other, so they keep their order.
+open() {
+    local before id pid index= i tries
+    local window_desktop window_pid window_class
+    for i in "${!names[@]}"; do
+        [ "${names[$i]}" = "$workspace" ] && index=$i
+    done
+    before=" $(windows) "
+    (
+        cd "$directory" 2> /dev/null || cd "$HOME" || exit 1
+        [ -n "$index" ] && echo "$workspace" > "$notes/$BASHPID.workspace"
+        [ "$run" != - ] && printf '%s\n%s\n' "$run" "$commandline" > "$notes/$BASHPID.command"
+        exec "$@"
+    ) < /dev/null 3<&- 9<&- &
+    pid=$!
+    for (( tries = timeout * 10; tries > 0; tries-- )); do
+        sleep 0.1
+        for id in $(windows); do
+            [[ $before == *" $id "* ]] && continue
+            window "$id" || continue
+            # The window of some applications comes from a different process.
+            # Find that window by its class. A terminal always has the PID,
+            # so a terminal that you open in this time stays where it is.
+            [ "$window_pid" = "$pid" ] ||
+                { [ "$kind" != terminal ] && [ "${window_class,,}" = "$class" ]; } || continue
+            # xmonad puts the window on its workspace when it finds the note.
+            # A window from a different process has no note. Move that window.
+            if [ -n "$index" ] && [ "$window_desktop" != "$index" ]; then
+                xdotool set_desktop_for_window "$id" "$index"
+            fi
+            rm -f "$notes/$pid.workspace"
+            return 0
+        done
+    done
+    # No window in time. The note stays for a window that comes later.
+    return 0
+}
+
+restore() {
+    local workspace kind class run directory commandline names=() argv=()
+    local tries
+    [ -s "$saved" ] || return 0
+    # At login, xmonad sets the names of the workspaces after it starts
+    for (( tries = 50; tries > 0; tries-- )); do
+        workspaces && break
+        sleep 0.1
+    done
+    (( tries > 0 )) || return 1
+    mkdir -p "$notes" || return 1
+    rm -f "$notes"/*.workspace "$notes"/*.command
+    # The saved file changes when the windows open. Read from a copy.
+    cp -f "$saved" "$saved.previous" || return 1
+    while IFS=$'\t' read -r workspace kind class run directory commandline <&3; do
+        [ -n "$commandline" ] || continue
+        eval "directory=$directory"
+        if [ "$kind" = terminal ]; then
+            open "$terminal"
+        else
+            eval "argv=($commandline)"
+            type -P "${argv[0]}" > /dev/null || continue
+            run=-
+            open "${argv[@]}"
+        fi
+    done 3< "$saved.previous"
+}
+
+# Only one "session.sh start" or "session.sh watch" runs
+lock() {
+    mkdir -p "$notes" || exit 1
+    exec 9> "$notes/lock"
+    flock -n 9 || exit 0
+}
+
+# Mark the X session. The X server keeps this property until the session ends.
+mark() {
+    xprop -root -f _SESSION_RESTORED 8s -set _SESSION_RESTORED yes
+}
+
+# Open the windows only one time in each X session
+restore_once() {
+    if ! xprop -root -notype _SESSION_RESTORED 2> /dev/null | grep -q yes; then
+        mark
+        restore
+    fi
+}
+
+watch() {
+    trap 'exit 0' TERM INT HUP
+    while :; do
+        sleep "$interval" 9<&- &
+        wait $!
+        # The X session ended
+        windows > /dev/null || exit 0
+        save
+    done
+}
+
+case "${1:-}" in
+    start) lock; restore_once; watch ;;
+    # This X session has its windows. The saved windows must not open in it later.
+    watch) lock; mark; watch ;;
+    save) save ;;
+    restore) restore ;;
+    show) [ -f "$saved" ] && column -t -s $'\t' "$saved" ;;
+    *) echo "Usage: ${0##*/} start|watch|save|restore|show" >&2; exit 2 ;;
+esac
+{% endraw %}

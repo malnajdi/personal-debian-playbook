@@ -7,8 +7,11 @@
 ------------------------------------------------------------------------
     -- Base
 import XMonad
+import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (forM, forM_, when)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
+import System.Directory (removeFile)
+import System.Environment (getEnv)
 import System.Exit (exitSuccess)
 import qualified XMonad.StackSet as W
 
@@ -32,7 +35,7 @@ import Data.Monoid (All(..))
 import XMonad.Hooks.EwmhDesktops (ewmh, ewmhFullscreen, setEwmhFullscreenHooks)
 import XMonad.Hooks.InsertPosition (insertPosition, Focus(Newer), Position(End))
 import XMonad.Hooks.ManageDocks (avoidStruts, docks, ToggleStruts(..))
-import XMonad.Hooks.ManageHelpers (doCenterFloat, doFullFloat, doRectFloat, doSink, isDialog, isFullscreen)
+import XMonad.Hooks.ManageHelpers (doCenterFloat, doFullFloat, doRectFloat, doSink, isDialog, isFullscreen, pid)
 import XMonad.Hooks.StatusBar
 import XMonad.Hooks.StatusBar.PP
 
@@ -117,6 +120,10 @@ myStartupHook = do
           spawnOnce "{{ user_config_path }}/power-settings.sh apply"
           spawnOnce "xss-lock --transfer-sleep-lock -- {{ user_config_path }}/power-settings.sh lock"
           spawnOnce "{{ user_config_path }}/power-settings.sh idle"
+{% if session_restore | bool %}
+          -- Open the windows of the last session again, then save the open windows at intervals
+          spawnOnce "{{ user_config_path }}/session.sh start"
+{% endif %}
           -- picom starts from ~/.xsessionrc, before xmonad and the bars
 
 ------------------------------------------------------------------------
@@ -343,6 +350,29 @@ floatsInFront = ask >>= \w -> doF $ \ws ->
             let (before, rest) = break (== W.focus st) (w : filter (/= w) (W.integrate st))
             in W.Stack (W.focus st) (reverse before) (drop 1 rest)
         | otherwise = st
+
+-- session.sh opens the windows of the last session again. For each program that
+-- it starts, it writes a note: a file with the PID of the program in its name
+-- and the workspace as its content. The first window of that process goes to
+-- that workspace. Then the note is gone, so the next windows of the process
+-- open as usual.
+restoredWorkspace :: ManageHook
+restoredWorkspace = do
+    process <- pid
+    note    <- liftIO $ maybe (return Nothing) takeNote process
+    case note of
+        Just ws | ws `elem` myWorkspaces -> doShift ws
+        _                                -> idHook
+  where
+    takeNote process = fmap (either noNote Just) . try $ do
+        dir  <- getEnv "XDG_RUNTIME_DIR"
+        let file = dir ++ "/session/" ++ show process ++ ".workspace"
+        text <- readFile file
+        _    <- evaluate (length text)
+        removeFile file
+        return (takeWhile (/= '\n') text)
+    noNote :: SomeException -> Maybe String
+    noNote = const Nothing
 
 -- A window goes to fullscreen: it floats and fills its screen, with no border
 -- (see lessBorders in the layout hook). xmonad changes the border and the size
@@ -578,8 +608,9 @@ main = do
         -- New windows go to the end of the stack (on the right in "tall").
         -- insertPosition must be before the other hooks, so it also places the
         -- windows that they move to an other workspace. The hooks apply from
-        -- right to left, so floatsInFront sees the result of all of them.
-        { manageHook         = floatsInFront <+> insertPosition End Newer <+> ( isFullscreen --> doFullscreen ) <+> myManageHook
+        -- right to left, so floatsInFront sees the result of all of them, and
+        -- the workspace of a saved window is stronger than the rules for its class.
+        { manageHook         = floatsInFront <+> insertPosition End Newer <+> ( isFullscreen --> doFullscreen ) <+> restoredWorkspace <+> myManageHook
         , modMask            = myModMask
         , terminal           = myTerminal
         , startupHook        = myStartupHook
