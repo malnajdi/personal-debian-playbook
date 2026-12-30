@@ -35,6 +35,7 @@
 * NVIDIA driver 620 from the NVIDIA apt repository, when the computer has an NVIDIA GPU. Debian 13 has version 550 only. The playbook replaces the Debian driver, keeps the driver in one branch (`nvidia_driver_branch`), and installs the kernel headers, so DKMS builds the driver for each new kernel. Restart the computer after the driver changes.
 
 ### Fixes
+* The screen is not black after login when the NVIDIA driver changes from the Debian packages. apt could remove links of the new driver (for example `libglxserver_nvidia.so`), and picom then drew on the CPU. The playbook finds the driver packages with missing files and installs them again.
 * flameshot makes only the monitor that has the pointer dark while you select an area. When the pointer moves to a different monitor, that monitor becomes dark. flameshot made all the monitors dark and has no setting for this, so the playbook builds the Debian package of flameshot again with a patch (`roles/base/files/flameshot/patches`).
 * A fullscreen window has no border and has the full size of its monitor. With the border, the window was 4 pixels smaller than the monitor. A Proton game then removed its fullscreen state, xmonad tiled the window, the game set the state again, and this loop made the game freeze.
 * The other windows of Steam (properties, settings, friends) float in the center of the screen. As tiled windows, they opened behind a main Steam window that floats.

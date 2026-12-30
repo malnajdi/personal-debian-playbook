@@ -191,6 +191,31 @@
         creates: /etc/modprobe.d/nvidia.conf
       register: nvidia_configuration
 
+    # The Debian packages of the driver can also remove links of the new driver
+    # when apt replaces them. Without libglxserver_nvidia.so, Xorg has no NVIDIA
+    # GLX, picom draws on the CPU, and the screen is black after login.
+    # "dpkg --verify" does not check links, so compare the file lists.
+    - name: NVIDIA - find the driver packages with missing files
+      shell: |
+        dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${Version}\n' '*nvidia*' 'libcuda*' |
+        while read -r status package version; do
+            [ "$status" = installed ] || continue
+            dpkg -L "$package" | grep '^/usr/lib/' | while read -r file; do
+                if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+                    echo "$package=$version"
+                    break
+                fi
+            done
+        done
+      register: nvidia_incomplete_packages
+      changed_when: false
+      check_mode: false
+
+    - name: NVIDIA - restore the missing files of the driver
+      command: "apt-get install -y --reinstall {{ nvidia_incomplete_packages.stdout_lines | join(' ') }}"
+      when: nvidia_incomplete_packages.stdout_lines | length > 0
+      notify: restart for the nvidia driver
+
     # Each kernel reads the nouveau blacklist from its initramfs.
     - name: NVIDIA - update the initramfs of all kernels
       command: update-initramfs -u -k all
